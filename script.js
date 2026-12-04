@@ -1,36 +1,58 @@
-// DARKCITY Anti-Pub V2 - experimental
+// DARKCITY Anti-Pub V3 - experimental
 const darkcityAntiPub = true;
 const darkcitySource = 'DUI';
 function darkcityReport(status) {
-    console.info('[DARKCITY ANTI-PUB V2] ' + darkcitySource + ' ' + status);
+    console.info('[DARKCITY ANTI-PUB V3] ' + darkcitySource + ' ' + status);
     sendMessage('darkcityAntiPubDiagnostic', {source: darkcitySource, status: status}).catch(() => {});
 }
 function darkcityWatchAds(media, url) {
     if (!darkcityAntiPub || !/youtube(?:-nocookie)?\.com|youtu\.be/i.test(url || '')) return;
-    let last = '', attempts = 0;
+    let last = '', attempts = 0, lastClick = 0, clicked = false;
     const report = status => { if (last !== status) { last = status; darkcityReport(status); } };
+    const restore = () => {
+        if (!media.darkcityAd) return;
+        media.darkcityAd = false;
+        media.darkcityResync = true;
+        if (media.darkcityWasMuted === false) media.youTubeApi.unMute();
+    };
     report('Attente API YouTube');
     const timer = setInterval(() => {
         if (!media.isConnected) { clearInterval(timer); return; }
         if (!media.youTubeApi || typeof media.youTubeApi.getIframe !== 'function') {
-            if (++attempts >= 80) { report('API YouTube indisponible apres 60 secondes'); clearInterval(timer); }
+            if (++attempts >= 300) { report('API indisponible apres 60 secondes'); clearInterval(timer); }
             return;
         }
         try {
-            const frame = media.youTubeApi.getIframe();
+            const api = media.youTubeApi;
+            const frame = api.getIframe();
             if (!frame || !frame.contentWindow) return;
             const doc = frame.contentWindow.document;
-            if (!doc) return;
             const ad = doc.querySelector('.ad-showing, .ad-interrupting');
-            if (!ad) { report('API initialisee - iframe accessible - aucune pub detectee'); return; }
-            const button = doc.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button');
-            if (button && !button.disabled && button.getClientRects().length && button.getAttribute('aria-disabled') !== 'true') {
-                button.click(); report('Bouton Ignorer actionne');
-            } else report('Publicite detectee - bouton Ignorer indisponible');
+            if (!ad) {
+                const wasAd = media.darkcityAd;
+                restore();
+                if (wasAd) report(clicked ? 'Fin pub apres tentative Ignorer - reprise' : 'Fin pub - reprise');
+                else if (!last.startsWith('Fin pub')) report('API initialisee - iframe accessible - aucune pub');
+                clicked = false; lastClick = 0;
+                return;
+            }
+            if (!media.darkcityAd) {
+                media.darkcityWasMuted = typeof api.isMuted === 'function' ? api.isMuted() : null;
+                media.darkcityAd = true;
+                report('Pub detectee - coupure son');
+            }
+            if (typeof api.mute === 'function') api.mute();
+            const buttons = doc.querySelectorAll('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button');
+            const button = Array.from(buttons).find(b => !b.disabled && b.getClientRects().length && b.getAttribute('aria-disabled') !== 'true');
+            if (button && Date.now() - lastClick >= 1200) {
+                button.click(); lastClick = Date.now(); clicked = true;
+                report('Tentative Ignorer - attente fin pub');
+            } else if (!button) report('Pub en cours - son coupe - attente Ignorer');
         } catch (e) {
-            report('API initialisee - acces iframe refuse ou indisponible : ' + e.name);
+            try { restore(); } catch (_) {}
+            report('Diagnostic iframe : ' + e.name);
         }
-    }, 750);
+    }, 200);
 }
 
 const maxTimeDifference = 2;
@@ -459,7 +481,9 @@ function update(data) {
 					volume = (((100 - data.distance * player.pmms.attenuationFactor) / 100) * player.pmms.volumeFactor) * (data.volume / 100);
 				}
 
-				if (volume > 0) {
+				if (player.darkcityAd) {
+                    player.volume = 0;
+                } else if (volume > 0) {
 					if (data.distance > 100) {
 						setVolume(player, volume);
 					} else {
@@ -469,10 +493,11 @@ function update(data) {
 					player.volume = 0;
 				}
 
-				if (data.options.duration) {
+				if (!player.darkcityAd && data.options.duration && Number.isFinite(player.duration) && player.duration > 0) {
 					var currentTime = data.options.offset % player.duration;
 
-					if (Math.abs(currentTime - player.currentTime) > maxTimeDifference) {
+					if (Number.isFinite(currentTime) && (player.darkcityResync || Math.abs(currentTime - player.currentTime) > maxTimeDifference)) {
+                        player.darkcityResync = false;
 						player.currentTime = currentTime;
 					}
 				}
