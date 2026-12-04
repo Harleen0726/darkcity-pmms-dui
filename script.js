@@ -1,26 +1,34 @@
-// DARKCITY - Anti-Pub V1 experimental. Disable with false.
+// DARKCITY Anti-Pub V2 - experimental
 const darkcityAntiPub = true;
-function darkcityWatchAds(media) {
-    if (!darkcityAntiPub || !media.youTubeApi) return;
-    let lastStatus = '';
-    const report = status => {
-        if (status !== lastStatus) console.info('[DARKCITY ANTI-PUB] ' + status);
-        lastStatus = status;
-    };
+const darkcitySource = 'DUI';
+function darkcityReport(status) {
+    console.info('[DARKCITY ANTI-PUB V2] ' + darkcitySource + ' ' + status);
+    sendMessage('darkcityAntiPubDiagnostic', {source: darkcitySource, status: status}).catch(() => {});
+}
+function darkcityWatchAds(media, url) {
+    if (!darkcityAntiPub || !/youtube(?:-nocookie)?\.com|youtu\.be/i.test(url || '')) return;
+    let last = '', attempts = 0;
+    const report = status => { if (last !== status) { last = status; darkcityReport(status); } };
+    report('Attente API YouTube');
     const timer = setInterval(() => {
         if (!media.isConnected) { clearInterval(timer); return; }
+        if (!media.youTubeApi || typeof media.youTubeApi.getIframe !== 'function') {
+            if (++attempts >= 80) { report('API YouTube indisponible apres 60 secondes'); clearInterval(timer); }
+            return;
+        }
         try {
             const frame = media.youTubeApi.getIframe();
-            if (!frame) return;
+            if (!frame || !frame.contentWindow) return;
             const doc = frame.contentWindow.document;
+            if (!doc) return;
             const ad = doc.querySelector('.ad-showing, .ad-interrupting');
-            if (!ad) { report('Aucune publicite detectee'); return; }
+            if (!ad) { report('API initialisee - iframe accessible - aucune pub detectee'); return; }
             const button = doc.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button');
             if (button && !button.disabled && button.getClientRects().length && button.getAttribute('aria-disabled') !== 'true') {
                 button.click(); report('Bouton Ignorer actionne');
-            } else report('Publicite detectee, attente du bouton Ignorer');
-        } catch (error) {
-            report('Acces iframe refuse ou indisponible : ' + error.name);
+            } else report('Publicite detectee - bouton Ignorer indisponible');
+        } catch (e) {
+            report('API initialisee - acces iframe refuse ou indisponible : ' + e.name);
         }
     }, 750);
 }
@@ -257,7 +265,7 @@ function initPlayer(id, handle, options) {
 			media.pmms.volumeFactor = options.diffRoomVolume;
 
 			media.volume = 0;
-			darkcityWatchAds(media);
+			darkcityWatchAds(media, options.url);
 
 			media.addEventListener('error', event => {
 				hideLoadingIcon();
@@ -505,6 +513,7 @@ window.addEventListener('message', event => {
 
 window.addEventListener('load', () => {
 	setResourceNameFromUrl();
+	darkcityReport("Script charge");
 
 	sendMessage('duiStartup', {}).then(resp => resp.json()).then(resp => {
 		if (resp.isRDR != undefined) {
