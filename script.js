@@ -1,3 +1,30 @@
+// DARKCITY - Anti-Pub V1 experimental. Disable with false.
+const darkcityAntiPub = true;
+function darkcityWatchAds(media) {
+    if (!darkcityAntiPub || !media.youTubeApi) return;
+    let lastStatus = '';
+    const report = status => {
+        if (status !== lastStatus) console.info('[DARKCITY ANTI-PUB] ' + status);
+        lastStatus = status;
+    };
+    const timer = setInterval(() => {
+        if (!media.isConnected) { clearInterval(timer); return; }
+        try {
+            const frame = media.youTubeApi.getIframe();
+            if (!frame) return;
+            const doc = frame.contentWindow.document;
+            const ad = doc.querySelector('.ad-showing, .ad-interrupting');
+            if (!ad) { report('Aucune publicite detectee'); return; }
+            const button = doc.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button');
+            if (button && !button.disabled && button.getClientRects().length && button.getAttribute('aria-disabled') !== 'true') {
+                button.click(); report('Bouton Ignorer actionne');
+            } else report('Publicite detectee, attente du bouton Ignorer');
+        } catch (error) {
+            report('Acces iframe refuse ou indisponible : ' + error.name);
+        }
+    }, 750);
+}
+
 const maxTimeDifference = 2;
 
 var resourceName = 'pmms';
@@ -230,6 +257,7 @@ function initPlayer(id, handle, options) {
 			media.pmms.volumeFactor = options.diffRoomVolume;
 
 			media.volume = 0;
+			darkcityWatchAds(media);
 
 			media.addEventListener('error', event => {
 				hideLoadingIcon();
